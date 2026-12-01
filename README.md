@@ -27,4 +27,13 @@ No client secret or backend is needed. Login uses the PKCE flow, and the tokens 
 - Favorite decade, average song length, "mainstream score", number of distinct artists
 - "Right now": minutes played and the song on repeat in your last 50 plays
 
-Note: Spotify doesn't give out total minutes listened for the year, so that number covers only your recent plays.
+- **Listening time**: total minutes, hours and days of music, per year and per month, plus your top artists and songs ranked by time played
+
+### Listening time
+
+Spotify's Web API doesn't share total listening time, but its data export does. To use the **Listening time** tab:
+
+1. In your [Spotify privacy settings](https://www.spotify.com/account/privacy/), request **Extended streaming history** (covers your whole account, takes up to 30 days) or **Account data** (covers the past year, takes about 5 days).
+2. When your data arrives, unzip it and select the JSON files in the Listening time tab. You can select all of them, since files that aren't listening history are ignored.
+
+The files are read in your browser and never uploaded. Only a small summary is saved, in localStorage. If you load both export types, plays that appear in both are only counted once. Before you import, the tab shows minutes from your last 50 plays.

@@ -36,21 +36,24 @@ export function summarize(tracks, artists, recent) {
   const genres = topGenres(artists, 1);
   if (genres.length) out.topGenre = genres[0].name;
 
-  if (recent.length) {
-    const ms = recent.reduce((s, r) => s + r.track.duration_ms, 0);
-    out.recentMinutes = Math.round(ms / 60000);
-    const oldest = new Date(recent[recent.length - 1].played_at);
-    out.recentSince = oldest;
-    const plays = {};
-    recent.forEach((r) => {
-      const k = r.track.id;
-      plays[k] = plays[k] || { track: r.track, count: 0 };
-      plays[k].count++;
-    });
-    const top = Object.values(plays).sort((a, b) => b.count - a.count)[0];
-    if (top && top.count > 1) out.onRepeat = top;
-  }
+  return { ...out, ...summarizeRecent(recent) };
+}
 
+/** Minutes played and the song on repeat across the last (up to 50) plays. */
+export function summarizeRecent(recent) {
+  const out = {};
+  if (!recent.length) return out;
+  const ms = recent.reduce((s, r) => s + r.track.duration_ms, 0);
+  out.recentMinutes = Math.round(ms / 60000);
+  out.recentSince = new Date(recent[recent.length - 1].played_at);
+  const plays = {};
+  recent.forEach((r) => {
+    const k = r.track.id;
+    plays[k] = plays[k] || { track: r.track, count: 0 };
+    plays[k].count++;
+  });
+  const top = Object.values(plays).sort((a, b) => b.count - a.count)[0];
+  if (top && top.count > 1) out.onRepeat = top;
   return out;
 }
 

@@ -1,19 +1,35 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CLIENT_ID, REDIRECT_URI, handleRedirect, login, logout, setClientId } from './auth.js';
 import { getMe, getRecentlyPlayed, getTopArtists, getTopTracks } from './api.js';
-import { summarize, topGenres } from './stats.js';
+import { summarize, summarizeRecent, topGenres } from './stats.js';
+import ListeningTime from './Listening.jsx';
+import { AccountMenu } from '@/components/AccountMenu';
+import { RankedList } from '@/components/RankedList';
+import { StatBand } from '@/components/StatBand';
+import { Wordmark } from '@/components/Wordmark';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 
 const RANGES = [
   { id: 'short_term', label: 'Last 4 weeks' },
   { id: 'medium_term', label: 'Last 6 months' },
   { id: 'long_term', label: 'Last 12 months' },
+  { id: 'listening', label: 'Listening time' },
 ];
 
 const img = (images, size = 'small') =>
   images?.length ? images[size === 'large' ? 0 : images.length > 1 ? images.length - 2 : 0].url : null;
 
 export default function App() {
-  const [status, setStatus] = useState('loading'); // loading | setup | login | ready | error
+  const [status, setStatus] = useState('loading'); // loading | setup | login | ready
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -26,46 +42,79 @@ export default function App() {
       });
   }, []);
 
-  if (status === 'loading') return <Center><div className="spinner" /></Center>;
-  if (status === 'setup') return <Setup />;
-  if (status === 'login') return <Login error={error} />;
-  return <Wrapped onLogout={() => { logout(); setStatus('login'); }} />;
+  return (
+    <TooltipProvider>
+      {status === 'loading' && <p className="sr-only">Loading…</p>}
+      {status === 'setup' && <Setup />}
+      {status === 'login' && <Login error={error} />}
+      {status === 'ready' && (
+        <Wrapped
+          onLogout={() => {
+            logout();
+            setStatus('login');
+          }}
+        />
+      )}
+    </TooltipProvider>
+  );
 }
 
-function Center({ children }) {
-  return <main className="center">{children}</main>;
+function Splash({ children }) {
+  return (
+    <main className="mx-auto flex min-h-svh max-w-xl flex-col justify-center gap-6 px-6 py-16">
+      <Wordmark className="text-5xl sm:text-6xl" />
+      {children}
+    </main>
+  );
 }
 
 function Setup() {
   const [id, setId] = useState('');
   return (
-    <Center>
-      <div className="panel">
-        <h1 className="logo">Wrapped<span>Anytime</span></h1>
-        <p>To get started, create a free app on the{' '}
-          <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Spotify Developer Dashboard</a>{' '}
-          and add this Redirect URI:</p>
-        <code className="uri">{REDIRECT_URI}</code>
-        <p>Then paste the app's Client ID here:</p>
-        <form onSubmit={(e) => { e.preventDefault(); if (id.trim()) { setClientId(id); location.reload(); } }}>
-          <input value={id} onChange={(e) => setId(e.target.value)} placeholder="Client ID" />
-          <button className="btn" type="submit">Save</button>
-        </form>
-      </div>
-    </Center>
+    <Splash>
+      <p className="text-lg text-muted-foreground">
+        To get started, create a free app on the{' '}
+        <a className="text-foreground underline underline-offset-4" href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">
+          Spotify Developer Dashboard
+        </a>{' '}
+        and add this Redirect URI:
+      </p>
+      <code className="rounded-md bg-card px-3 py-2 font-mono text-sm break-all text-primary">{REDIRECT_URI}</code>
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (id.trim()) {
+            setClientId(id);
+            location.reload();
+          }
+        }}
+      >
+        <Field className="flex-1">
+          <FieldLabel htmlFor="client-id">Your app's Client ID</FieldLabel>
+          <Input id="client-id" value={id} onChange={(e) => setId(e.target.value)} autoComplete="off" />
+        </Field>
+        <Button type="submit">Save Client ID</Button>
+      </form>
+    </Splash>
   );
 }
 
 function Login({ error }) {
   return (
-    <Center>
-      <div className="panel">
-        <h1 className="logo">Wrapped<span>Anytime</span></h1>
-        <p className="lede">Your year in music, without waiting until December.</p>
-        {error && <p className="error">{error}</p>}
-        <button className="btn" onClick={login}>Log in with Spotify</button>
-      </div>
-    </Center>
+    <Splash>
+      <p className="max-w-md text-xl text-muted-foreground">
+        Your top artists, songs and listening time, whenever you want them. No waiting for December.
+      </p>
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <Button size="lg" className="w-fit" onClick={login}>
+        Log in with Spotify
+      </Button>
+    </Splash>
   );
 }
 
@@ -82,167 +131,202 @@ function Wrapped({ onLogout }) {
   }, []);
 
   useEffect(() => {
-    if (cache[range]) return;
+    if (range === 'listening' || cache[range]) return;
     Promise.all([getTopArtists(range), getTopTracks(range)])
       .then(([artists, tracks]) => setCache((c) => ({ ...c, [range]: { artists, tracks } })))
       .catch((e) => setError(e.message));
   }, [range, cache]);
 
   const data = cache[range];
-  const stats = useMemo(
-    () => (data ? summarize(data.tracks, data.artists, recent) : null),
-    [data, recent]
-  );
+  const stats = useMemo(() => (data ? summarize(data.tracks, data.artists, recent) : null), [data, recent]);
   const genres = useMemo(() => (data ? topGenres(data.artists) : []), [data]);
+  const recentStats = useMemo(() => summarizeRecent(recent), [recent]);
 
   return (
-    <div className="app">
-      <header>
-        <h1 className="logo small">Wrapped<span>Anytime</span></h1>
-        <div className="user">
-          {me && <span>{me.display_name}</span>}
-          <button className="link" onClick={onLogout}>Log out</button>
-        </div>
+    <div className="mx-auto flex max-w-5xl flex-col gap-8 px-5 pt-6 pb-16">
+      <header className="flex items-center justify-between gap-4 border-b pb-4">
+        <Wordmark className="text-2xl" />
+        <AccountMenu me={me} onLogout={onLogout} />
       </header>
 
-      <nav className="tabs">
+      <Tabs value={range} onValueChange={setRange} className="gap-8">
+        <div className="-mx-5 overflow-x-auto px-5">
+          <TabsList variant="line">
+            {RANGES.map((r) => (
+              <TabsTrigger key={r.id} value={r.id} className="px-3 text-base">
+                {r.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
         {RANGES.map((r) => (
-          <button key={r.id} className={r.id === range ? 'active' : ''} onClick={() => setRange(r.id)}>
-            {r.label}
-          </button>
+          <TabsContent key={r.id} value={r.id} className="flex flex-col gap-8 text-base">
+            {r.id === 'listening' ? (
+              <ListeningTime recentMinutes={recentStats.recentMinutes} recentSince={recentStats.recentSince} />
+            ) : !data ? (
+              !error && <RangeSkeleton />
+            ) : data.tracks.length === 0 && data.artists.length === 0 ? (
+              <Empty className="border">
+                <EmptyHeader>
+                  <EmptyTitle>Not enough listening yet</EmptyTitle>
+                  <EmptyDescription>Spotify needs more plays in this period. Try a longer range.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <RangeView data={data} stats={stats} genres={genres} />
+            )}
+          </TabsContent>
         ))}
-      </nav>
+      </Tabs>
 
-      {error && <p className="error">{error}</p>}
-      {!data && !error && <Center><div className="spinner" /></Center>}
-
-      {data && (
-        <>
-          {data.tracks.length === 0 && data.artists.length === 0 ? (
-            <p className="muted">Not enough listening history for this period yet — try a longer range.</p>
-          ) : (
-            <>
-              <Hero artist={data.artists[0]} track={data.tracks[0]} />
-              <Stats stats={stats} />
-              <div className="grid">
-                <TopList title="Top Artists" items={data.artists} render={(a) => ({
-                  image: img(a.images), title: a.name, sub: a.genres?.slice(0, 2).join(', '), url: a.external_urls?.spotify,
-                })} />
-                <TopList title="Top Songs" items={data.tracks} render={(t) => ({
-                  image: img(t.album?.images), title: t.name, sub: t.artists.map((a) => a.name).join(', '), url: t.external_urls?.spotify,
-                })} />
-              </div>
-              {genres.length > 0 && <Genres genres={genres} />}
-            </>
-          )}
-          {stats?.onRepeat && <OnRepeat {...stats.onRepeat} since={stats.recentSince} minutes={stats.recentMinutes} />}
-        </>
-      )}
-
-      <footer>Data from the Spotify Web API. Spotify calculates "Last 12 months" from roughly the past year of history.</footer>
+      <footer className="border-t pt-4 text-xs text-muted-foreground">
+        Data from the Spotify Web API. Spotify works out "Last 12 months" from roughly the past year of history.
+      </footer>
     </div>
   );
 }
 
-function Hero({ artist, track }) {
-  return (
-    <section className="hero">
-      {artist && (
-        <a className="hero-card" href={artist.external_urls?.spotify} target="_blank" rel="noreferrer">
-          {img(artist.images, 'large') && <img src={img(artist.images, 'large')} alt="" />}
-          <div className="hero-text">
-            <span className="eyebrow">Your top artist</span>
-            <strong>{artist.name}</strong>
-          </div>
-        </a>
-      )}
-      {track && (
-        <a className="hero-card alt" href={track.external_urls?.spotify} target="_blank" rel="noreferrer">
-          {img(track.album?.images, 'large') && <img src={img(track.album?.images, 'large')} alt="" />}
-          <div className="hero-text">
-            <span className="eyebrow">Your top song</span>
-            <strong>{track.name}</strong>
-            <span>{track.artists.map((a) => a.name).join(', ')}</span>
-          </div>
-        </a>
-      )}
-    </section>
-  );
-}
-
-function Stats({ stats }) {
+function RangeView({ data, stats, genres }) {
   const cards = [
     stats.topGenre && ['Top genre', stats.topGenre],
     ['Artists in your top 50 songs', stats.uniqueArtists],
     stats.decade && ['Favorite decade', stats.decade],
-    stats.avgLength && ['Avg. song length', stats.avgLength],
-    stats.mainstream != null && ['Mainstream score', `${stats.mainstream}/100`],
+    stats.avgLength && ['Average song length', stats.avgLength],
+    stats.mainstream != null && ['Mainstream score, out of 100', stats.mainstream],
   ].filter(Boolean);
+
   return (
-    <section className="stats">
-      {cards.map(([label, value]) => (
-        <div className="stat" key={label}>
-          <span className="value">{value}</span>
-          <span className="label">{label}</span>
-        </div>
-      ))}
+    <>
+      <Hero artist={data.artists[0]} track={data.tracks[0]} />
+      <StatBand stats={cards} />
+      <div className="grid gap-6 md:grid-cols-2">
+        <RankedList
+          title="Top artists"
+          items={data.artists}
+          render={(a) => ({
+            key: a.id,
+            image: img(a.images),
+            title: a.name,
+            sub: a.genres?.slice(0, 2).join(', '),
+            url: a.external_urls?.spotify,
+          })}
+        />
+        <RankedList
+          title="Top songs"
+          items={data.tracks}
+          render={(t) => ({
+            key: t.id,
+            image: img(t.album?.images),
+            title: t.name,
+            sub: t.artists.map((a) => a.name).join(', '),
+            url: t.external_urls?.spotify,
+          })}
+        />
+      </div>
+      {genres.length > 0 && <Genres genres={genres} />}
+      {stats.onRepeat && (
+        <OnRepeat {...stats.onRepeat} since={stats.recentSince} minutes={stats.recentMinutes} />
+      )}
+    </>
+  );
+}
+
+function RangeSkeleton() {
+  return (
+    <div className="grid gap-6 md:grid-cols-[3fr_2fr]" aria-label="Loading your top artists and songs">
+      <Skeleton className="aspect-square w-full" />
+      <Skeleton className="aspect-square w-full self-end" />
+    </div>
+  );
+}
+
+/** Top artist and top song as two record sleeves: square art with the name set underneath. */
+function Hero({ artist, track }) {
+  return (
+    <section className="grid gap-x-6 gap-y-3 md:grid-cols-[3fr_2fr]">
+      {artist && (
+        <Sleeve
+          href={artist.external_urls?.spotify}
+          image={img(artist.images, 'large')}
+          label="Your top artist"
+          title={artist.name}
+          titleClass="text-5xl sm:text-6xl lg:text-7xl"
+        />
+      )}
+      {track && (
+        <Sleeve
+          href={track.external_urls?.spotify}
+          image={img(track.album?.images, 'large')}
+          label="Your top song"
+          title={track.name}
+          sub={track.artists.map((a) => a.name).join(', ')}
+          titleClass="text-3xl sm:text-4xl"
+        />
+      )}
     </section>
   );
 }
 
-function TopList({ title, items, render }) {
-  const [showAll, setShowAll] = useState(false);
-  const shown = showAll ? items : items.slice(0, 10);
+function Sleeve({ href, image, label, title, sub, titleClass }) {
   return (
-    <section className="card">
-      <h2>{title}</h2>
-      <ol className="list">
-        {shown.map((item, i) => {
-          const r = render(item);
-          return (
-            <li key={item.id}>
-              <span className="rank">{i + 1}</span>
-              {r.image ? <img src={r.image} alt="" /> : <div className="ph" />}
-              <a href={r.url} target="_blank" rel="noreferrer" className="meta">
-                <span className="title">{r.title}</span>
-                {r.sub && <span className="sub">{r.sub}</span>}
-              </a>
-            </li>
-          );
-        })}
-      </ol>
-      {items.length > 10 && (
-        <button className="link" onClick={() => setShowAll(!showAll)}>
-          {showAll ? 'Show less' : `Show all ${items.length}`}
-        </button>
-      )}
-    </section>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="group row-span-3 grid min-w-0 grid-rows-subgrid not-first:max-md:mt-8"
+    >
+      <div className="aspect-square self-end overflow-hidden rounded-md bg-card shadow-[0_24px_48px_-24px_rgb(0_0_0/0.6)]">
+        {image && <img src={image} alt="" className="size-full object-cover" />}
+      </div>
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <div className="flex flex-col gap-2">
+        <strong className={cn('text-display break-words group-hover:underline', titleClass)}>
+          {title}
+        </strong>
+        {sub && <span className="text-lg text-muted-foreground">{sub}</span>}
+      </div>
+    </a>
   );
 }
 
 function Genres({ genres }) {
   return (
-    <section className="card">
-      <h2>Top Genres</h2>
-      {genres.map((g) => (
-        <div className="bar-row" key={g.name}>
-          <span className="bar-label">{g.name}</span>
-          <div className="bar"><div style={{ width: `${Math.max(g.pct * 100, 4)}%` }} /></div>
-        </div>
-      ))}
-    </section>
+    <Card>
+      <CardHeader>
+        <CardTitle>Top genres</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2.5">
+        {genres.map((g) => (
+          <div key={g.name} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-4 sm:grid-cols-[minmax(0,12rem)_1fr]">
+            <span className="truncate">{g.name}</span>
+            <div className="h-2 overflow-hidden rounded-full bg-muted">
+              <div className="h-full rounded-full bg-brand-gradient" style={{ width: `${Math.max(g.pct * 100, 4)}%` }} />
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   );
 }
 
 function OnRepeat({ track, count, since, minutes }) {
   return (
-    <section className="card repeat">
-      <h2>Right now</h2>
-      <p>
+    <Card>
+      <CardHeader>
+        <CardTitle>On repeat right now</CardTitle>
+      </CardHeader>
+      <CardContent className="text-base text-muted-foreground">
         Since {since.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} you've played{' '}
-        <strong>{minutes} minutes</strong> across your last 50 plays, and{' '}
-        <strong>{track.name}</strong> by {track.artists[0]?.name} is on repeat ({count} plays).
-      </p>
-    </section>
+        <strong className="text-foreground">{minutes} minutes</strong> across your last 50 plays, and{' '}
+        <strong className="text-foreground">{track.name}</strong> by {track.artists[0]?.name} came up {count} times.
+      </CardContent>
+    </Card>
   );
 }
