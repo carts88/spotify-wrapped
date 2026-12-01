@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CLIENT_ID, REDIRECT_URI, handleRedirect, login, logout, setClientId } from './auth.js';
 import { getMe, getRecentlyPlayed, getTopArtists, getTopTracks } from './api.js';
-import { summarize, summarizeRecent, topGenres } from './stats.js';
+import { summarize, summarizeRecent, topExtras, topGenres } from './stats.js';
+import Library from './Library.jsx';
 import ListeningTime from './Listening.jsx';
 import { AccountMenu } from '@/components/AccountMenu';
+import { BarList } from '@/components/BarList';
 import { RankedList } from '@/components/RankedList';
 import { StatBand } from '@/components/StatBand';
 import { Wordmark } from '@/components/Wordmark';
@@ -16,17 +18,16 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { cn } from '@/lib/utils';
+import { cn, spotifyImage as img } from '@/lib/utils';
 
 const RANGES = [
   { id: 'short_term', label: 'Last 4 weeks' },
   { id: 'medium_term', label: 'Last 6 months' },
   { id: 'long_term', label: 'Last 12 months' },
   { id: 'listening', label: 'Listening time' },
+  { id: 'library', label: 'Library' },
 ];
-
-const img = (images, size = 'small') =>
-  images?.length ? images[size === 'large' ? 0 : images.length > 1 ? images.length - 2 : 0].url : null;
+const LIVE_TABS = new Set(['listening', 'library']); // tabs that aren't a top-items time range
 
 export default function App() {
   const [status, setStatus] = useState('loading'); // loading | setup | login | ready
@@ -131,14 +132,17 @@ function Wrapped({ onLogout }) {
   }, []);
 
   useEffect(() => {
-    if (range === 'listening' || cache[range]) return;
+    if (LIVE_TABS.has(range) || cache[range]) return;
     Promise.all([getTopArtists(range), getTopTracks(range)])
       .then(([artists, tracks]) => setCache((c) => ({ ...c, [range]: { artists, tracks } })))
       .catch((e) => setError(e.message));
   }, [range, cache]);
 
   const data = cache[range];
-  const stats = useMemo(() => (data ? summarize(data.tracks, data.artists, recent) : null), [data, recent]);
+  const stats = useMemo(
+    () => (data ? { ...summarize(data.tracks, data.artists, recent), ...topExtras(data.tracks, data.artists) } : null),
+    [data, recent]
+  );
   const genres = useMemo(() => (data ? topGenres(data.artists) : []), [data]);
   const recentStats = useMemo(() => summarizeRecent(recent), [recent]);
 
@@ -170,6 +174,8 @@ function Wrapped({ onLogout }) {
           <TabsContent key={r.id} value={r.id} className="flex flex-col gap-8 text-base">
             {r.id === 'listening' ? (
               <ListeningTime recentMinutes={recentStats.recentMinutes} recentSince={recentStats.recentSince} />
+            ) : r.id === 'library' ? (
+              <Library me={me} />
             ) : !data ? (
               !error && <RangeSkeleton />
             ) : data.tracks.length === 0 && data.artists.length === 0 ? (
@@ -194,11 +200,17 @@ function Wrapped({ onLogout }) {
 }
 
 function RangeView({ data, stats, genres }) {
+  const n = data.tracks.length;
+  const topArtist = data.artists[0];
   const cards = [
     stats.topGenre && ['Top genre', stats.topGenre],
-    ['Artists in your top 50 songs', stats.uniqueArtists],
+    [`Artists in your top ${n} songs`, stats.uniqueArtists],
+    topArtist && stats.topArtistSongs > 0 && [`Of your top ${n} songs are by ${topArtist.name}`, stats.topArtistSongs],
     stats.decade && ['Favorite decade', stats.decade],
+    stats.oldest && [`Oldest song in your top ${n}: ${stats.oldest.t.name}`, stats.oldest.year],
+    stats.newest && [`Newest song in your top ${n}: ${stats.newest.t.name}`, stats.newest.year],
     stats.avgLength && ['Average song length', stats.avgLength],
+    stats.explicitPct != null && ['Of your top songs are explicit', `${stats.explicitPct}%`],
     stats.mainstream != null && ['Mainstream score, out of 100', stats.mainstream],
   ].filter(Boolean);
 
@@ -230,7 +242,9 @@ function RangeView({ data, stats, genres }) {
           })}
         />
       </div>
-      {genres.length > 0 && <Genres genres={genres} />}
+      {genres.length > 0 && (
+        <BarList title="Top genres" items={genres.map((g) => ({ name: g.name, value: g.pct }))} />
+      )}
       {stats.onRepeat && (
         <OnRepeat {...stats.onRepeat} since={stats.recentSince} minutes={stats.recentMinutes} />
       )}
@@ -293,26 +307,6 @@ function Sleeve({ href, image, label, title, sub, titleClass }) {
         {sub && <span className="text-lg text-muted-foreground">{sub}</span>}
       </div>
     </a>
-  );
-}
-
-function Genres({ genres }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Top genres</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2.5">
-        {genres.map((g) => (
-          <div key={g.name} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-4 sm:grid-cols-[minmax(0,12rem)_1fr]">
-            <span className="truncate">{g.name}</span>
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div className="h-full rounded-full bg-brand-gradient" style={{ width: `${Math.max(g.pct * 100, 4)}%` }} />
-            </div>
-          </div>
-        ))}
-      </CardContent>
-    </Card>
   );
 }
 

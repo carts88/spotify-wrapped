@@ -10,13 +10,35 @@
 //  - Extended streaming history (arrives in up to 30 days, covers the account's lifetime):
 //      Streaming_History_Audio_*.json / endsong_*.json
 //      { ts, ms_played, master_metadata_track_name, master_metadata_album_artist_name,
-//        spotify_track_uri, episode_name, episode_show_name, audiobook_title, ... }
+//        spotify_track_uri, episode_name, episode_show_name, audiobook_title,
+//        platform, conn_country, reason_start, reason_end, shuffle, skipped, offline, ... }
+//    Only this format has the "habits" fields (skips, shuffle, device, country, offline).
 //
 // Files are parsed in the browser. Only a compact summary is kept (in localStorage).
 
 const KEY = 'wrapped_history';
 const STREAM_MS = 30_000; // Spotify counts a play as a stream after 30 seconds
 const TOP_N = 50;
+const TOP_SKIPPED = 20;
+
+/** Groups Spotify's raw platform strings ("iOS 17.1 (iPhone15,2)", "Partner sonos_...") into device names. */
+const PLATFORMS = [
+  [/iphone|ipad|ios/i, 'iPhone / iPad'],
+  [/android.*(tv|tablet)|tv|tizen|webos|roku|fire_?tv|vizio|samsung_tv|lg_tv/i, 'TV'],
+  [/android/i, 'Android'],
+  [/playstation|ps4|ps5/i, 'PlayStation'],
+  [/xbox/i, 'Xbox'],
+  [/sonos/i, 'Sonos'],
+  [/cast|google_home|nest/i, 'Google Cast / Nest'],
+  [/alexa|amazon|echo/i, 'Alexa'],
+  [/car|auto|tesla|carplay/i, 'Car'],
+  [/watch|wear/i, 'Watch'],
+  [/web_player|web player|browser|chrome|firefox|safari|edge/i, 'Web player'],
+  [/windows/i, 'Windows'],
+  [/os ?x|macos|mac/i, 'Mac'],
+  [/linux/i, 'Linux'],
+];
+const platformName = (raw) => (raw ? PLATFORMS.find(([re]) => re.test(raw))?.[1] || 'Other' : null);
 
 /** Turns one raw export entry into { t, ms, kind, name, artist, uri }, or null to skip it. */
 function normalize(e) {
@@ -29,6 +51,13 @@ function normalize(e) {
         name: e.master_metadata_track_name,
         artist: e.master_metadata_album_artist_name || 'Unknown artist',
         uri: e.spotify_track_uri || null,
+        ext: {
+          skipped: e.skipped === true || e.reason_end === 'fwdbtn',
+          shuffle: e.shuffle === true,
+          offline: e.offline === true,
+          platform: platformName(e.platform),
+          country: e.conn_country && e.conn_country !== 'ZZ' ? e.conn_country : null,
+        },
       };
     }
     if (e.episode_name) return { ...base, kind: 'podcast', name: e.episode_name, artist: e.episode_show_name };
@@ -95,6 +124,10 @@ function newBucket() {
     ms: 0, musicMs: 0, podcastMs: 0, audiobookMs: 0, streams: 0,
     first: Infinity, last: -Infinity,
     artists: new Map(), tracks: new Map(), days: new Map(), parts: new Map(),
+    hours: Array(24).fill(0), weekdays: Array(7).fill(0), firstPlay: null,
+    // habits, from extended history only
+    extPlays: 0, extMs: 0, skips: 0, shufflePlays: 0, offlineMs: 0,
+    platforms: new Map(), countries: new Map(),
   };
 }
 
@@ -113,6 +146,21 @@ function add(b, p, d, part) {
   b.streams += stream;
   const day = dayKey(d);
   b.days.set(day, (b.days.get(day) || 0) + p.ms);
+  b.hours[d.getHours()] += p.ms;
+  b.weekdays[d.getDay()] += p.ms;
+  if (stream && (!b.firstPlay || p.t < b.firstPlay.t)) {
+    b.firstPlay = { t: p.t, name: p.name, artist: p.artist, uri: p.uri || null };
+  }
+
+  if (p.ext) {
+    b.extPlays++;
+    b.extMs += p.ms;
+    b.skips += p.ext.skipped ? 1 : 0;
+    b.shufflePlays += p.ext.shuffle ? 1 : 0;
+    b.offlineMs += p.ext.offline ? p.ms : 0;
+    if (p.ext.platform) b.platforms.set(p.ext.platform, (b.platforms.get(p.ext.platform) || 0) + p.ms);
+    if (p.ext.country) b.countries.set(p.ext.country, (b.countries.get(p.ext.country) || 0) + p.ms);
+  }
 
   const a = b.artists.get(p.artist) || { name: p.artist, ms: 0, plays: 0 };
   a.ms += p.ms;
@@ -120,15 +168,37 @@ function add(b, p, d, part) {
   b.artists.set(p.artist, a);
 
   const tk = `${p.name}\u0000${p.artist}`;
-  const t = b.tracks.get(tk) || { name: p.name, artist: p.artist, ms: 0, plays: 0, uri: null };
+  const t = b.tracks.get(tk) || { name: p.name, artist: p.artist, ms: 0, plays: 0, starts: 0, skips: 0, uri: null };
   t.ms += p.ms;
   t.plays += stream;
+  t.starts++;
+  t.skips += p.ext?.skipped ? 1 : 0;
   t.uri ||= p.uri;
   b.tracks.set(tk, t);
 }
 
 const top = (map) =>
-  [...map.values()].sort((a, b) => b.ms - a.ms).slice(0, TOP_N);
+  [...map.values()].sort((a, b) => b.ms - a.ms).slice(0, TOP_N).map(({ starts: _starts, skips: _skips, ...rest }) => rest);
+
+/** Map of name → ms as [{ name, ms }], largest first. */
+const ranked = (map) => [...map].map(([name, ms]) => ({ name, ms })).sort((a, b) => b.ms - a.ms);
+
+/** Most consecutive calendar days with at least one play, and the day it ended. */
+function longestStreak(dayKeys) {
+  const days = dayKeys
+    .map((k) => {
+      const [y, m, d] = k.split('-').map(Number);
+      return Date.UTC(y, m - 1, d);
+    })
+    .sort((a, b) => a - b);
+  let best = { days: 0, end: null };
+  let run = 0;
+  days.forEach((t, i) => {
+    run = i > 0 && t - days[i - 1] === 86_400_000 ? run + 1 : 1;
+    if (run > best.days) best = { days: run, end: t };
+  });
+  return best;
+}
 
 function finish(b, partKeys) {
   let topDay = null;
@@ -148,6 +218,25 @@ function finish(b, partKeys) {
     topTracks: top(b.tracks),
     // music ms per month (for a year) or per year (for all time)
     breakdown: partKeys.map((k) => ({ key: k, ms: b.parts.get(k) || 0 })),
+    hours: b.hours,
+    weekdays: b.weekdays, // 0 = Sunday
+    streak: longestStreak([...b.days.keys()]),
+    firstPlay: b.firstPlay,
+    habits: b.extPlays
+      ? {
+          plays: b.extPlays,
+          skipRate: b.skips / b.extPlays,
+          shuffleRate: b.shufflePlays / b.extPlays,
+          offlineRate: b.offlineMs / b.extMs,
+          platforms: ranked(b.platforms),
+          countries: ranked(b.countries),
+          mostSkipped: [...b.tracks.values()]
+            .filter((t) => t.skips >= 2)
+            .sort((x, y) => y.skips - x.skips || x.starts - y.starts)
+            .slice(0, TOP_SKIPPED)
+            .map(({ name, artist, uri, skips, starts }) => ({ name, artist, uri, skips, starts })),
+        }
+      : null,
   };
 }
 

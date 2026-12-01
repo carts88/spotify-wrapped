@@ -1,5 +1,12 @@
 // Spotify Authorization Code + PKCE flow — runs entirely in the browser, no secret needed.
-const SCOPES = 'user-top-read user-read-recently-played';
+const SCOPES = [
+  'user-top-read',
+  'user-read-recently-played',
+  'user-library-read', // liked songs, saved albums and podcasts
+  'user-follow-read', // followed artists
+  'playlist-read-private',
+  'playlist-read-collaborative',
+].join(' ');
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
 const KEY = 'wrapped_tokens';
 
@@ -49,6 +56,7 @@ function saveTokens(data) {
     access_token: data.access_token,
     refresh_token: data.refresh_token || prev.refresh_token,
     expires_at: Date.now() + (data.expires_in - 60) * 1000,
+    scope: data.scope ?? prev.scope ?? '',
   };
   localStorage.setItem(KEY, JSON.stringify(tokens));
   return tokens;
@@ -56,6 +64,12 @@ function saveTokens(data) {
 
 function loadTokens() {
   try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; }
+}
+
+/** True if the current login granted every scope listed. Logins from before a scope was added return false. */
+export function hasScopes(...needed) {
+  const granted = new Set((loadTokens()?.scope || '').split(' '));
+  return needed.every((s) => granted.has(s));
 }
 
 export function logout() {

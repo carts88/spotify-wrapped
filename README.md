@@ -22,12 +22,15 @@ for the last 4 weeks, last 6 months, or last 12 months.
 No client secret or backend is needed. Login uses the PKCE flow, and the tokens are kept in your browser's localStorage.
 
 ## What it shows
-- Top artist and top song, with your top 50 of each
+- Top artist and top song, with up to your top 100 of each
 - Top genres (weighted by artist rank)
-- Favorite decade, average song length, "mainstream score", number of distinct artists
+- Favorite decade, oldest and newest song, average song length, share of explicit songs, how many of your top songs are by your top artist, "mainstream score", number of distinct artists
 - "Right now": minutes played and the song on repeat in your last 50 plays
 
-- **Listening time**: total minutes, hours and days of music, per year and per month, plus your top artists and songs ranked by time played
+- **Listening time**: total minutes, hours and days of music, per year and per month, your top artists and songs ranked by time played, listening by hour of day and day of week, your longest streak and the first song in your history. With Extended streaming history it also shows your skip rate, most-skipped songs, shuffle and offline share, devices and countries.
+- **Library**: how many songs you've liked and how many hours that is, your first and latest liked song, likes per year, liked songs by release decade, the artists you've liked most songs by, saved albums, podcasts, followed artists, top artists you don't follow, and your playlists.
+
+If you logged in before the Library tab existed, it asks you to log in again so Spotify can grant the extra permissions.
 
 ### Listening time
 
